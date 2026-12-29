@@ -418,6 +418,7 @@ export default function NovaTrocaPage() {
         cod_venda_orig: vendaOrigId ? parseInt(vendaOrigId) : null,
         vendedor: vendedorNome,
         observacao: motivoFinal + (pagamentoForma ? ` | Pgto: ${pagamentoForma}` : ''),
+        forma_pagamento: diferenca > 0 ? pagamentoForma : null,
         devolvidos: [{
           cod_produto: devProdId,
           produto: devProdNome,
@@ -474,7 +475,7 @@ export default function NovaTrocaPage() {
               Troca registrada!
             </div>
             {trocaId && (
-              <div style={{ fontSize: 13, color: 'rgba(242,235,217,0.45)' }}>
+              <div style={{ fontSize: 15, fontWeight: 600, color: '#6B6470' }}>
                 Troca #{trocaId}
               </div>
             )}
