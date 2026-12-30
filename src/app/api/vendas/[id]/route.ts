@@ -106,21 +106,53 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     }
   }
 
-  // 4. Pagamentos: substituir todos (simples e seguro)
-  await supabase.from('vendas_pagamento').delete().eq('cod_venda', id)
-  if ((pagamentos as any[]).length > 0) {
-    await supabase.from('vendas_pagamento').insert(
-      (pagamentos as any[]).map(p => ({
-        cod_venda: id,
-        forma: p.forma,
-        valor: p.valor,
-        operadora: p.operadora || null,
-        conta: null,
-        conta_a_receber: p.forma === 'Crediário',
-        parcelas: null,
-        data: null,
-      }))
-    )
+  // 4. Pagamentos: insere os novos ANTES de remover os antigos (nunca deixa a venda sem pagamento).
+  //    vendas_pagamento.data é NOT NULL: preserva a data do pagamento antigo de mesma forma
+  //    (ex.: entrada de crediário com data futura); se não houver, usa a data da venda.
+  const { data: oldPgtos, error: errOldP } = await supabase
+    .from('vendas_pagamento').select('*').eq('cod_venda', id)
+  if (errOldP) return NextResponse.json({ erro: 'Erro ao carregar pagamentos: ' + errOldP.message }, { status: 500 })
+
+  const { data: vendaAtual } = await supabase.from('vendas').select('data').eq('id', id).single()
+  const dataVendaPgto = data || vendaAtual?.data
+    || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+
+  const usados = new Set<number>()
+  const acharAntigo = (p: any) => {
+    const livres = (oldPgtos || []).filter((o: any) => !usados.has(o.id) && o.forma === p.forma)
+    const m = livres.find((o: any) => Number(o.valor) === Number(p.valor)) || livres[0]
+    if (m) usados.add(m.id)
+    return m
+  }
+  const novosPgtos = (pagamentos as any[]).map(p => {
+    const old = acharAntigo(p)
+    return {
+      cod_venda: Number(id),
+      forma: p.forma,
+      valor: p.valor,
+      operadora: p.operadora || old?.operadora || null,
+      conta: old?.conta ?? null,
+      parcela: old?.parcela ?? null,
+      conta_a_receber: p.forma === 'Crediário',
+      parcelas: old?.parcelas ?? null,
+      data: old?.data || dataVendaPgto,
+    }
+  })
+
+  let inseridosIds: number[] = []
+  if (novosPgtos.length > 0) {
+    const { data: ins, error: errIns } = await supabase.from('vendas_pagamento').insert(novosPgtos).select('id')
+    if (errIns) return NextResponse.json({ erro: 'Erro ao salvar pagamentos (pagamentos anteriores mantidos): ' + errIns.message }, { status: 500 })
+    inseridosIds = (ins || []).map((r: any) => r.id)
+  }
+  const antigosIds = (oldPgtos || []).map((o: any) => o.id)
+  if (antigosIds.length > 0) {
+    const { error: errDelP } = await supabase.from('vendas_pagamento').delete().in('id', antigosIds)
+    if (errDelP) {
+      // rollback: remove os recém-inseridos para não duplicar pagamento
+      if (inseridosIds.length > 0) await supabase.from('vendas_pagamento').delete().in('id', inseridosIds)
+      return NextResponse.json({ erro: 'Erro ao substituir pagamentos (pagamentos anteriores mantidos): ' + errDelP.message }, { status: 500 })
+    }
   }
 
   // 5. Reconciliação de parcelas em aberto
