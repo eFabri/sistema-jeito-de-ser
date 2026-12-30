@@ -44,8 +44,15 @@ export async function POST(req: NextRequest) {
   const valor_original = devolvidos.reduce((s: number, i: any) => s + (i.quantidade * i.valor), 0)
   const valor_troca    = novos.reduce((s: number, i: any) => s + (i.quantidade * i.valor), 0)
   const diferenca      = Math.round((valor_troca - valor_original) * 100) / 100
-  // diferenca > 0: cliente paga a diferença NA HORA (à vista); < 0: cliente tem crédito; = 0: troca neutra
+  // diferenca > 0: cliente paga a diferença NA HORA (à vista); = 0: troca neutra; < 0: recusada
 
+  // Regra da loja: não existe crédito guardado nem devolução em dinheiro.
+  // As peças novas precisam cobrir o valor devolvido.
+  if (diferenca < 0) {
+    return NextResponse.json({
+      erro: `A cliente precisa levar peças que cubram o valor devolvido (faltam R$ ${Math.abs(diferenca).toFixed(2).replace('.', ',')}).`,
+    }, { status: 400 })
+  }
   if (diferenca > 0 && !FORMAS_PAGAMENTO.includes(forma_pagamento)) {
     return NextResponse.json({ erro: 'Selecione a forma de pagamento da diferença' }, { status: 400 })
   }
@@ -102,13 +109,6 @@ export async function POST(req: NextRequest) {
       condicao:   forma_pagamento,
     })
     if (errF) return desfazer('Erro ao registrar pagamento da diferença: ' + errF.message)
-  } else if (diferenca < 0 && cod_cliente) {
-    // Crédito da cliente — regra de negócio pendente de revisão; comportamento mantido.
-    await supabase.from('contas_a_pagar').insert({
-      documento: `Crédito troca #${troca.id} - ${nome_cliente}`,
-      parcela: '1/1', valor: Math.abs(diferenca),
-      data_vencimento: hoje, pago: false,
-    })
   }
 
   // 4. Ajusta estoque (só depois de troca + itens + financeiro gravados)

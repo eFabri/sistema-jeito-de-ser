@@ -320,15 +320,15 @@ export default function NovaTrocaPage() {
 
   // ── Passo 3 — Produto Novo ──
   const [prodNovQuery, setProdNovQuery] = useState('')
-  const [prodNovo, setProdNovo] = useState<Produto | null>(null)
-  const [qtdNov, setQtdNov] = useState(1)
-  const [valorNov, setValorNov] = useState(0)
+  // Várias peças novas: a soma precisa cobrir o valor devolvido (loja não dá crédito nem devolve dinheiro)
+  const [novos, setNovos] = useState<{ prod: Produto; qtd: number; valor: number }[]>([])
   const [pagamentoForma, setPagamentoForma] = useState('')
 
   // ── Derived ──
   const valorDevolvido = qtdDev * valorDev
-  const valorNovo = qtdNov * valorNov
-  const diferenca = valorNovo - valorDevolvido
+  const valorNovo = novos.reduce((s, n) => s + n.qtd * n.valor, 0)
+  const diferenca = Math.round((valorNovo - valorDevolvido) * 100) / 100
+  const msgFaltaCobrir = `A cliente precisa levar peças que cubram o valor devolvido (faltam ${BRL(Math.abs(diferenca))}).`
   const motivoFinal = motivo === 'Outro' ? motivoOutro : motivo
 
   // Auto-fill vendedor on mount
@@ -374,9 +374,16 @@ export default function NovaTrocaPage() {
   }
 
   function selecionarProdutoNov(p: Produto) {
-    setProdNovo(p)
-    setValorNov(Number(p.preco_venda) || 0)
-    setProdNovQuery(p.descricao)
+    setNovos(ns => [...ns, { prod: p, qtd: 1, valor: Number(p.preco_venda) || 0 }])
+    setProdNovQuery('')
+  }
+
+  function updNovo(idx: number, campo: 'qtd' | 'valor', v: number) {
+    setNovos(ns => ns.map((n, i) => i === idx ? { ...n, [campo]: v } : n))
+  }
+
+  function removerNovo(idx: number) {
+    setNovos(ns => ns.filter((_, i) => i !== idx))
   }
 
   // ── Navigation ──
@@ -394,14 +401,16 @@ export default function NovaTrocaPage() {
   }
 
   function irPasso4() {
-    if (!prodNovo) { setErro('Selecione o produto novo.'); return }
-    if (qtdNov < 1) { setErro('Quantidade inválida.'); return }
+    if (novos.length === 0) { setErro('Adicione ao menos uma peça nova.'); return }
+    if (novos.some(n => n.qtd < 1)) { setErro('Quantidade inválida.'); return }
+    if (diferenca < 0) { setErro(msgFaltaCobrir); return }
     if (diferenca > 0 && !pagamentoForma) { setErro('Selecione a forma de pagamento.'); return }
     setErro(''); setStep(4)
   }
 
   // ── Submit ──
   async function confirmar() {
+    if (diferenca < 0) { setErro(msgFaltaCobrir); return }
     setSalvando(true)
     setErro('')
     try {
@@ -425,12 +434,12 @@ export default function NovaTrocaPage() {
           quantidade: qtdDev,
           valor: valorDev,
         }],
-        novos: [{
-          cod_produto: prodNovo!.id,
-          produto: prodNovo!.descricao,
-          quantidade: qtdNov,
-          valor: valorNov,
-        }],
+        novos: novos.map(n => ({
+          cod_produto: n.prod.id,
+          produto: n.prod.descricao,
+          quantidade: n.qtd,
+          valor: n.valor,
+        })),
       }
 
       const res = await fetch('/api/trocas', {
@@ -496,7 +505,9 @@ export default function NovaTrocaPage() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'rgba(242,235,217,0.5)' }}>Novo</span>
-                <span style={{ color: '#4CAF82' }}>{prodNovo?.descricao} ×{qtdNov} = {BRL(valorNovo)}</span>
+                <span style={{ color: '#4CAF82', textAlign: 'right' }}>
+                  {novos.map(n => `${n.prod.descricao} ×${n.qtd}`).join(' + ')} = {BRL(valorNovo)}
+                </span>
               </div>
               <div style={{ height: 1, background: 'rgba(201,168,76,0.1)', margin: '4px 0' }} />
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -507,9 +518,7 @@ export default function NovaTrocaPage() {
                 }}>
                   {diferenca > 0
                     ? `Cliente pagou ${BRL(diferenca)}`
-                    : diferenca < 0
-                      ? `Crédito ${BRL(Math.abs(diferenca))}`
-                      : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>Troca direta <Check size={13} strokeWidth={2.5} /></span>}
+                    : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>Troca direta <Check size={13} strokeWidth={2.5} /></span>}
                 </span>
               </div>
             </div>
@@ -527,10 +536,10 @@ export default function NovaTrocaPage() {
               className="btn btn-primary"
               onClick={() => {
                 setSuccess(false); setStep(1)
-                setCliente(null); setProdDevolvido(null); setProdNovo(null)
+                setCliente(null); setProdDevolvido(null); setNovos([])
                 setVendaOrigId(''); setVendaItems([]); setMotivo(''); setMotivoOutro('')
-                setProdDevQuery(''); setProdNovQuery(''); setQtdDev(1); setQtdNov(1)
-                setValorDev(0); setValorNov(0); setPagamentoForma('')
+                setProdDevQuery(''); setProdNovQuery(''); setQtdDev(1)
+                setValorDev(0); setPagamentoForma('')
               }}
               style={{ padding: '10px 22px' }}
             >
@@ -806,13 +815,13 @@ export default function NovaTrocaPage() {
               </div>
             )}
 
-            {/* Crédito preview */}
+            {/* Valor devolvido preview */}
             {prodDevolvido && valorDev > 0 && (
               <div style={{
                 padding: '12px 16px', background: 'rgba(229,88,74,0.06)',
                 border: '1px solid rgba(229,88,74,0.2)', borderRadius: 10, marginBottom: 8,
               }}>
-                <span style={{ fontSize: 12, color: 'rgba(242,235,217,0.5)' }}>Valor a creditar: </span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Valor devolvido (a cobrir com peças novas): </span>
                 <span style={{ fontSize: 18, fontWeight: 700, color: '#E5584A' }}>{BRL(valorDevolvido)}</span>
               </div>
             )}
@@ -838,86 +847,62 @@ export default function NovaTrocaPage() {
             </div>
 
             <div style={{ marginBottom: 20 }}>
-              <FieldLabel>Buscar produto novo</FieldLabel>
+              <FieldLabel>Adicionar peça nova</FieldLabel>
               <ProdutoSearch
                 value={prodNovQuery}
-                onChange={v => {
-                  setProdNovQuery(v)
-                  if (!v) setProdNovo(null)
-                }}
+                onChange={v => setProdNovQuery(v)}
                 onSelect={selecionarProdutoNov}
-                placeholder="Buscar produto novo..."
+                placeholder="Buscar peça nova... (pode adicionar várias)"
               />
             </div>
 
-            {/* Product card */}
-            {prodNovo && (
-              <div style={{
-                background: 'rgba(76,175,130,0.05)', border: '1px solid rgba(76,175,130,0.2)',
-                borderRadius: 12, padding: 16, marginBottom: 20,
-              }}>
-                <div style={{ fontSize: 15, fontWeight: 700, color: '#332F3A', marginBottom: 6 }}>
-                  {prodNovo.descricao}
-                </div>
-                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                  {prodNovo.grupo && (
-                    <span style={{ fontSize: 11, color: 'rgba(242,235,217,0.4)' }}>Grupo: {prodNovo.grupo}</span>
-                  )}
-                  {prodNovo.tamanho && (
-                    <span style={{ fontSize: 11, color: 'rgba(242,235,217,0.4)' }}>Tam: {prodNovo.tamanho}</span>
-                  )}
-                  {prodNovo.cor && (
-                    <span style={{ fontSize: 11, color: 'rgba(242,235,217,0.4)' }}>Cor: {prodNovo.cor}</span>
-                  )}
-                  <span style={{ fontSize: 11, color: '#C9A84C', fontWeight: 600 }}>
-                    {BRL(Number(prodNovo.preco_venda))}
-                  </span>
-                  <span style={{
-                    fontSize: 11, fontWeight: 600,
-                    color: prodNovo.estoque === 0 ? '#E5584A' : '#4CAF82',
+            {/* Peças novas */}
+            {novos.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+                {novos.map((n, idx) => (
+                  <div key={idx} style={{
+                    background: 'rgba(76,175,130,0.05)', border: '1px solid rgba(76,175,130,0.2)',
+                    borderRadius: 12, padding: 14,
                   }}>
-                    {prodNovo.estoque === 0
-                      ? <><AlertTriangle size={11} strokeWidth={2} style={{ flexShrink: 0 }} /> Sem estoque</>
-                      : `Estoque: ${prodNovo.estoque}`}
-                  </span>
-                </div>
-                {prodNovo.estoque === 0 && (
-                  <div style={{
-                    marginTop: 10, padding: '8px 12px', background: 'rgba(229,88,74,0.07)',
-                    border: '1px solid rgba(229,88,74,0.2)', borderRadius: 8, fontSize: 12, color: '#E5584A',
-                  }}>
-                    Produto sem estoque — a troca pode ser registrada, mas verifique com a loja.
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 }}>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: '#332F3A' }}>{n.prod.descricao}</div>
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4, fontSize: 11 }}>
+                          {n.prod.tamanho && <span style={{ color: 'var(--text-muted)' }}>Tam: {n.prod.tamanho}</span>}
+                          {n.prod.cor && <span style={{ color: 'var(--text-muted)' }}>Cor: {n.prod.cor}</span>}
+                          <span style={{ fontWeight: 600, color: n.prod.estoque === 0 ? '#E5584A' : '#4CAF82', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            {n.prod.estoque === 0
+                              ? <><AlertTriangle size={11} strokeWidth={2} /> Sem estoque — verifique com a loja</>
+                              : `Estoque: ${n.prod.estoque}`}
+                          </span>
+                        </div>
+                      </div>
+                      <button className="btn btn-ghost" onClick={() => removerNovo(idx)} style={{ padding: '4px 10px', fontSize: 12 }}>
+                        Remover
+                      </button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr 1fr', gap: 12, alignItems: 'end' }}>
+                      <div>
+                        <FieldLabel>Quantidade</FieldLabel>
+                        <input className="input" type="number" min="1" value={n.qtd}
+                          onChange={e => updNovo(idx, 'qtd', Math.max(1, parseInt(e.target.value) || 1))} />
+                      </div>
+                      <div>
+                        <FieldLabel>Valor (unit.)</FieldLabel>
+                        <input className="input" type="number" step="0.01" min="0" value={n.valor}
+                          onChange={e => updNovo(idx, 'valor', parseFloat(e.target.value) || 0)} />
+                      </div>
+                      <div style={{ textAlign: 'right', fontSize: 14, fontWeight: 700, color: '#4CAF82', paddingBottom: 10 }}>
+                        {BRL(n.qtd * n.valor)}
+                      </div>
+                    </div>
                   </div>
-                )}
+                ))}
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: 14, marginBottom: 20 }}>
-              <div>
-                <FieldLabel>Quantidade</FieldLabel>
-                <input
-                  className="input"
-                  type="number"
-                  min="1"
-                  value={qtdNov}
-                  onChange={e => setQtdNov(Math.max(1, parseInt(e.target.value) || 1))}
-                />
-              </div>
-              <div>
-                <FieldLabel>Valor (unit.)</FieldLabel>
-                <input
-                  className="input"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={valorNov}
-                  onChange={e => setValorNov(parseFloat(e.target.value) || 0)}
-                />
-              </div>
-            </div>
-
             {/* Diferença panel */}
-            {prodDevolvido && prodNovo && (
+            {prodDevolvido && novos.length > 0 && (
               <div style={{
                 background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(242,235,217,0.08)',
                 borderRadius: 12, padding: 18, marginBottom: 20,
@@ -927,7 +912,7 @@ export default function NovaTrocaPage() {
                   <span style={{ fontSize: 14, color: '#E5584A', fontWeight: 600 }}>{BRL(valorDevolvido)}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-                  <span style={{ fontSize: 12, color: 'rgba(242,235,217,0.4)' }}>Valor do novo</span>
+                  <span style={{ fontSize: 12, color: 'rgba(242,235,217,0.4)' }}>Valor das peças novas</span>
                   <span style={{ fontSize: 14, color: '#4CAF82', fontWeight: 600 }}>{BRL(valorNovo)}</span>
                 </div>
                 <div style={{ height: 1, background: 'rgba(201,168,76,0.12)', marginBottom: 14 }} />
@@ -959,11 +944,14 @@ export default function NovaTrocaPage() {
                 )}
 
                 {diferenca < 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 14, color: '#4D9ECC', fontWeight: 600 }}>Crédito para a cliente</span>
-                    <span style={{ fontSize: 22, color: '#4D9ECC', fontWeight: 800, fontFamily: 'var(--font-display)' }}>
-                      {BRL(Math.abs(diferenca))}
-                    </span>
+                  <div style={{
+                    padding: '10px 14px', background: 'rgba(229,88,74,0.07)',
+                    border: '1px solid rgba(229,88,74,0.25)', borderRadius: 8,
+                    fontSize: 13, color: '#E5584A', fontWeight: 600,
+                    display: 'flex', alignItems: 'center', gap: 8,
+                  }}>
+                    <AlertTriangle size={14} strokeWidth={2} style={{ flexShrink: 0 }} />
+                    {msgFaltaCobrir}
                   </div>
                 )}
 
@@ -1040,12 +1028,20 @@ export default function NovaTrocaPage() {
                 <div style={{ fontSize: 11, color: '#4CAF82', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>
                   Novo
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontSize: 14, color: '#332F3A', fontWeight: 500 }}>
-                    {prodNovo?.descricao} × {qtdNov}
+                {novos.map((n, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <div style={{ fontSize: 14, color: '#332F3A', fontWeight: 500 }}>
+                      {n.prod.descricao} × {n.qtd}
+                    </div>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: '#4CAF82' }}>{BRL(n.qtd * n.valor)}</span>
                   </div>
-                  <span style={{ fontSize: 16, fontWeight: 700, color: '#4CAF82' }}>{BRL(valorNovo)}</span>
-                </div>
+                ))}
+                {novos.length > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Total peças novas</span>
+                    <span style={{ fontSize: 16, fontWeight: 700, color: '#4CAF82' }}>{BRL(valorNovo)}</span>
+                  </div>
+                )}
               </div>
 
               <div style={{ height: 1, background: 'rgba(201,168,76,0.15)' }} />
@@ -1054,7 +1050,7 @@ export default function NovaTrocaPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div style={{ fontSize: 13, color: 'rgba(242,235,217,0.6)', fontWeight: 600 }}>
-                    {diferenca > 0 ? 'Cliente paga' : diferenca < 0 ? 'Crédito para a cliente' : 'Troca direta'}
+                    {diferenca > 0 ? 'Cliente paga' : 'Troca direta'}
                   </div>
                   {diferenca > 0 && pagamentoForma && (
                     <div style={{ fontSize: 11, color: 'rgba(242,235,217,0.35)', marginTop: 2 }}>
@@ -1090,7 +1086,7 @@ export default function NovaTrocaPage() {
               <button
                 className="btn btn-primary"
                 onClick={confirmar}
-                disabled={salvando}
+                disabled={salvando || diferenca < 0}
                 style={{ padding: '12px 36px', fontSize: 15, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
                 {salvando ? 'Registrando...' : <><Check size={13} strokeWidth={2.5} /> Confirmar Troca</>}
