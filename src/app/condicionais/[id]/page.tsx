@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { useState, useEffect } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 import { Check, ArrowLeft, ChevronRight, RotateCcw, Printer, Search, X, Trash2 } from 'lucide-react'
 import ModalImpressao from '@/components/ui/ModalImpressao'
 import { DadosRecibo } from '@/lib/impressora'
@@ -25,7 +26,8 @@ export default function CondicionalDetalhe() {
   const [loading, setLoading] = useState(true)
   const [statusItens, setStatusItens] = useState<Record<number, StatusItem>>({})
   const [confirmando, setConfirmando] = useState(false)
-  const [resultado, setResultado] = useState<{ status: string; venda_id?: number; codigo_legado?: string } | null>(null)
+  const [resultado, setResultado] = useState<{ status: string; venda_id?: number; codigo_legado?: string; avisos?: string[] } | null>(null)
+  const [erro, setErro] = useState('')
   const [modalImprimir, setModalImprimir] = useState(false)
 
   // Fix 3: desconto global
@@ -127,7 +129,7 @@ export default function CondicionalDetalhe() {
 
   async function confirmar() {
     if (!todosDefinidos) return
-    setConfirmando(true)
+    setConfirmando(true); setErro('')
     try {
       const res = await fetch(`/api/condicionais/${params.id}`, {
         method: 'PATCH',
@@ -140,10 +142,11 @@ export default function CondicionalDetalhe() {
         }),
       })
       const result = await res.json()
+      if (!res.ok) { setErro(result.erro || 'Erro ao confirmar a condicional'); return }
       setResultado(result)
       setData((d: any) => ({ ...d, status: result.status }))
     } catch {
-      alert('Erro ao confirmar. Tente novamente.')
+      setErro('Sem resposta do servidor. Antes de tentar de novo, recarregue a página e confira se foi registrado.')
     } finally {
       setConfirmando(false)
     }
@@ -217,6 +220,9 @@ export default function CondicionalDetalhe() {
                 <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 20 }}>
                   Venda #{resultado.codigo_legado || resultado.venda_id} criada. Registre a forma de pagamento.
                 </p>
+                {resultado.avisos && resultado.avisos.length > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}><AvisosAlerta avisos={resultado.avisos} /></div>
+                )}
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
                   <button className="btn btn-ghost" onClick={() => router.push('/condicionais')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <ArrowLeft size={13} strokeWidth={2} /> Condicionais
@@ -477,6 +483,9 @@ export default function CondicionalDetalhe() {
                           Ir para o primeiro pendente ↓
                         </button>
                       </div>
+                    )}
+                    {erro && (
+                      <div role="alert" style={{ marginTop: 14, padding: '10px 14px', background: 'rgba(229,88,74,0.08)', border: '1px solid rgba(229,88,74,0.3)', borderRadius: 10, color: '#C43D30', fontSize: 12, lineHeight: 1.5 }}>{erro}</div>
                     )}
                     <button
                       className="btn btn-primary"
