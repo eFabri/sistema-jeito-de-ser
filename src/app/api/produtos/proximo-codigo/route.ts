@@ -2,6 +2,11 @@
 import { NextResponse } from 'next/server'
 import { createServerSupabaseAdmin } from '@/lib/supabase/server'
 
+// Os dois são necessários: sem o primeiro a resposta é calculada uma vez, no build; sem o segundo
+// o Next guarda em cache a consulta ao Supabase. Nos dois casos o código sugerido fica congelado.
+export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
+
 export async function GET() {
   const supabase = await createServerSupabaseAdmin()
   const brDate = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
