@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
 import { Reversao, ajustarEstoque } from '@/lib/gravacao'
+import { usarCreditoTroca } from '@/lib/credito'
 
 export async function GET(req: NextRequest) {
   const supabase = await createServerSupabase()
@@ -178,25 +179,9 @@ export async function POST(req: NextRequest) {
     avisos, `Venda #${venda.id}`,
   )
 
-  // 6. Debitar crédito de troca (double-spend check no momento da confirmação)
-  if (abatimento_credito_troca > 0 && cod_cliente) {
-    const { data: cli } = await supabase
-      .from('clientes').select('credito_troca').eq('id', cod_cliente).single()
-    const saldoAtual = Number(cli?.credito_troca || 0)
-    const valorDebito = Math.min(abatimento_credito_troca, saldoAtual)
-    if (valorDebito > 0) {
-      await Promise.all([
-        supabase.from('clientes')
-          .update({ credito_troca: Math.max(0, saldoAtual - valorDebito) })
-          .eq('id', cod_cliente),
-        supabase.from('creditos_clientes').insert({
-          cod_cliente,
-          tipo: 'uso_troca',
-          valor: valorDebito,
-          descricao: `Crédito de troca utilizado na venda #${venda.codigo_legado || venda.id}`,
-        }),
-      ])
-    }
+  // 6. Debitar crédito de troca (o saldo é relido no momento da confirmação)
+  if (Number(abatimento_credito_troca) > 0 && cod_cliente) {
+    await usarCreditoTroca(supabase, venda, cod_cliente, Number(abatimento_credito_troca), avisos)
   }
 
   return NextResponse.json({ ...venda, avisos }, { status: 201 })

@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
 import { Reversao, ajustarEstoque, avisar, reais } from '@/lib/gravacao'
+import { estornarCreditoTroca } from '@/lib/credito'
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   const supabase = await createServerSupabase()
@@ -260,31 +261,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
     avisos, `Venda #${id}`,
   )
 
-  // Reverter crédito de troca usado nesta venda, se houver
-  if (venda?.cod_cliente) {
-    const { data: usoTroca } = await supabase
-      .from('creditos_clientes')
-      .select('id, valor')
-      .eq('cod_cliente', venda.cod_cliente)
-      .eq('tipo', 'uso_troca')
-      .or(`descricao.ilike.%#${venda.codigo_legado || id}%`)
-      .order('criado_em', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (usoTroca && usoTroca.valor > 0) {
-      const { data: cli } = await supabase.from('clientes').select('credito_troca').eq('id', venda.cod_cliente).single()
-      const saldoAtual = Number(cli?.credito_troca || 0)
-      await Promise.all([
-        supabase.from('clientes').update({ credito_troca: saldoAtual + usoTroca.valor }).eq('id', venda.cod_cliente),
-        supabase.from('creditos_clientes').insert({
-          cod_cliente: venda.cod_cliente,
-          tipo: 'estorno_troca',
-          valor: usoTroca.valor,
-          descricao: `Estorno de crédito de troca — venda #${venda.codigo_legado || id} cancelada`,
-        }),
-      ])
-    }
-  }
+  // Devolver o crédito de troca usado nesta venda, se houver
+  if (venda.cod_cliente) await estornarCreditoTroca(supabase, venda, venda.cod_cliente, avisos)
 
   return NextResponse.json({ ok: true, avisos })
 }
