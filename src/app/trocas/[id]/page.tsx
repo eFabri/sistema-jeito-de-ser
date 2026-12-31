@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 
 const BRL = (v: number) => v?.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) ?? '—'
 
@@ -11,6 +12,7 @@ export default function TrocaDetalhePage() {
   const params = useParams<{ id: string }>()
   const [troca, setTroca] = useState<any>(null)
   const [erro, setErro] = useState('')
+  const [avisosExclusao, setAvisosExclusao] = useState<string[]>([])
 
   useEffect(() => {
     fetch(`/api/trocas/${params.id}`)
@@ -21,10 +23,21 @@ export default function TrocaDetalhePage() {
   async function excluir() {
     if (!confirm('Excluir esta troca? O estoque será revertido.')) return
     const res = await fetch(`/api/trocas/${params.id}`, { method: 'DELETE' })
-    if (res.ok) router.push('/trocas')
-    else { const d = await res.json(); alert(d.erro || 'Erro') }
+    const d = await res.json()
+    if (!res.ok) alert(d.erro || 'Erro')
+    else if (d.avisos?.length) setAvisosExclusao(d.avisos)
+    else router.push('/trocas')
   }
 
+  if (avisosExclusao.length > 0) return (
+    <AppLayout>
+      <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 16, alignItems: 'flex-start' }}>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 26, fontWeight: 700, color: '#332F3A' }}>Troca #{params.id} excluída</h1>
+        <AvisosAlerta avisos={avisosExclusao} />
+        <button className="btn btn-primary" onClick={() => router.push('/trocas')}>Voltar às trocas</button>
+      </div>
+    </AppLayout>
+  )
   if (erro) return <AppLayout><div style={{ color: '#E5584A' }}>{erro}</div></AppLayout>
   if (!troca) return <AppLayout><div>Carregando...</div></AppLayout>
 

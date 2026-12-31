@@ -6,6 +6,7 @@ export const dynamic = 'force-dynamic'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 import { Check, ArrowLeft, ChevronRight, AlertTriangle } from 'lucide-react'
 
 const BRL = (v: number) => `R$ ${(v || 0).toFixed(2).replace('.', ',')}`
@@ -300,6 +301,7 @@ export default function NovaTrocaPage() {
   const [vendedorNome, setVendedorNome] = useState('')
   const [success, setSuccess] = useState(false)
   const [trocaId, setTrocaId] = useState<number | null>(null)
+  const [avisos, setAvisos] = useState<string[]>([])
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
 
@@ -450,6 +452,7 @@ export default function NovaTrocaPage() {
       const d = await res.json()
       if (!res.ok) throw new Error(d.erro || 'Erro ao registrar troca')
       setTrocaId(d.id || null)
+      setAvisos(d.avisos || [])
       setSuccess(true)
     } catch (e: any) {
       setErro(e.message)
@@ -489,6 +492,8 @@ export default function NovaTrocaPage() {
               </div>
             )}
           </div>
+
+          <AvisosAlerta avisos={avisos} />
 
           {/* Summary compact */}
           <div className="card" style={{ padding: 24, width: '100%' }}>
@@ -535,7 +540,7 @@ export default function NovaTrocaPage() {
             <button
               className="btn btn-primary"
               onClick={() => {
-                setSuccess(false); setStep(1)
+                setSuccess(false); setStep(1); setAvisos([])
                 setCliente(null); setProdDevolvido(null); setNovos([])
                 setVendaOrigId(''); setVendaItems([]); setMotivo(''); setMotivoOutro('')
                 setProdDevQuery(''); setProdNovQuery(''); setQtdDev(1)

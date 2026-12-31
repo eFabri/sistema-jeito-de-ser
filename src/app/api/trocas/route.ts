@@ -1,6 +1,7 @@
 // src/app/api/trocas/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
+import { Reversao, ajustarEstoque } from '@/lib/gravacao'
 
 export async function GET(req: NextRequest) {
   const supabase = await createServerSupabase()
@@ -70,11 +71,8 @@ export async function POST(req: NextRequest) {
   if (errT) return NextResponse.json({ erro: errT.message }, { status: 500 })
 
   // Desfaz a troca (itens caem por ON DELETE CASCADE) — usado antes de mexer no estoque
-  const desfazer = async (msg: string) => {
-    const { error: errDel } = await supabase.from('vendas_trocas').delete().eq('id', troca.id)
-    if (errDel) console.error(`Falha ao desfazer troca #${troca.id}:`, errDel.message)
-    return NextResponse.json({ erro: msg }, { status: 500 })
-  }
+  const reversao = new Reversao(`Troca #${troca.id}`)
+  reversao.adicionar('troca', () => supabase.from('vendas_trocas').delete().eq('id', troca.id))
 
   // 2. Insere itens: devolvidos com valor negativo (convenção), novos com valor positivo
   const itensInsert = [
@@ -89,7 +87,7 @@ export async function POST(req: NextRequest) {
   ]
   if (itensInsert.length > 0) {
     const { error: errI } = await supabase.from('vendas_trocas_itens').insert(itensInsert)
-    if (errI) return desfazer('Erro ao gravar itens da troca: ' + errI.message)
+    if (errI) return reversao.falhar('Erro ao gravar itens da troca: ' + errI.message)
   }
 
   // 3. Financeiro — diferença paga na hora entra no fluxo de caixa, pela forma escolhida.
@@ -108,27 +106,15 @@ export async function POST(req: NextRequest) {
       tipo:       'C',
       condicao:   forma_pagamento,
     })
-    if (errF) return desfazer('Erro ao registrar pagamento da diferença: ' + errF.message)
+    if (errF) return reversao.falhar('Erro ao registrar pagamento da diferença: ' + errF.message)
   }
 
-  // 4. Ajusta estoque (só depois de troca + itens + financeiro gravados)
-  // Devolvidos: estoque + quantidade. Novos: estoque - quantidade.
-  for (const item of devolvidos) {
-    if (!item.cod_produto) continue
-    const { data: prod } = await supabase.from('produtos').select('estoque').eq('id', item.cod_produto).single()
-    if (!prod) continue
-    await supabase.from('produtos')
-      .update({ estoque: (Number(prod.estoque) || 0) + Number(item.quantidade), atualizado_em: new Date().toISOString() })
-      .eq('id', item.cod_produto)
-  }
-  for (const item of novos) {
-    if (!item.cod_produto) continue
-    const { data: prod } = await supabase.from('produtos').select('estoque').eq('id', item.cod_produto).single()
-    if (!prod) continue
-    await supabase.from('produtos')
-      .update({ estoque: Math.max(0, (Number(prod.estoque) || 0) - Number(item.quantidade)), atualizado_em: new Date().toISOString() })
-      .eq('id', item.cod_produto)
-  }
+  // 4. Ajusta estoque (só depois de troca + itens + financeiro gravados): falha vira aviso
+  const avisos: string[] = []
+  await ajustarEstoque(supabase, [
+    ...devolvidos.map((i: any) => ({ cod_produto: i.cod_produto, produto: i.produto, delta: Number(i.quantidade) })),
+    ...novos.map((i: any) => ({ cod_produto: i.cod_produto, produto: i.produto, delta: -Number(i.quantidade) })),
+  ], avisos, `Troca #${troca.id}`, { atualizado_em: new Date().toISOString() })
 
-  return NextResponse.json({ ...troca, id: troca.id, valor_original, valor_troca, diferenca }, { status: 201 })
+  return NextResponse.json({ ...troca, id: troca.id, valor_original, valor_troca, diferenca, avisos }, { status: 201 })
 }
