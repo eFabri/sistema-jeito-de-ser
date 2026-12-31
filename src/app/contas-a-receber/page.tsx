@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 import { imprimirRecibo } from '@/lib/impressora'
 import { Check, AlertTriangle, Circle, CheckCircle2, Printer, Search } from 'lucide-react'
 
@@ -27,7 +28,8 @@ function ModalReceber({ conta, onClose, onSalvo, isAdmin = true }: { conta: any;
   const [forma, setForma]       = useState('Dinheiro')
   const [data, setData]         = useState(dataHj())
   const [salvando, setSalvando] = useState(false)
-  const [resultado, setResultado] = useState<{ quitado: boolean; valorRecebido: number; saldoRestante: number } | null>(null)
+  const [erro, setErro]         = useState('')
+  const [resultado, setResultado] = useState<{ quitado: boolean; valorRecebido: number; saldoRestante: number; avisos?: string[] } | null>(null)
   const [saldoCredito, setSaldoCredito] = useState(0)
   const [creditoAplicado, setCreditoAplicado] = useState(0)
 
@@ -60,22 +62,32 @@ function ModalReceber({ conta, onClose, onSalvo, isAdmin = true }: { conta: any;
   }
 
   async function salvar() {
-    setSalvando(true)
-    const res  = await fetch('/api/financeiro/receber', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cod_conta: conta.id, valor_recebido: valorFinal, forma_pgto: forma, juros, desconto, data_pgto: data, tipo }),
-    })
-    const json = await res.json()
+    setSalvando(true); setErro('')
+    let res: Response, json: any
+    try {
+      res = await fetch('/api/financeiro/receber', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cod_conta: conta.id, valor_recebido: valorFinal, forma_pgto: forma, juros, desconto, data_pgto: data, tipo }),
+      })
+      json = await res.json()
+    } catch {
+      setSalvando(false)
+      return setErro('Sem resposta do servidor. Antes de tentar de novo, recarregue a página e confira se foi registrado.')
+    }
+    // Só mostra sucesso (e só usa crédito) se a baixa foi mesmo gravada
+    if (!res.ok) { setSalvando(false); return setErro(json.erro || 'Erro ao registrar o recebimento') }
+    const avisos: string[] = []
     if (creditoAplicado > 0 && conta.cod_cliente) {
-      await fetch(`/api/clientes/${conta.cod_cliente}/credito`, {
+      const rc = await fetch(`/api/clientes/${conta.cod_cliente}/credito`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tipo: 'uso', valor: creditoAplicado, descricao: `Usado no crediário parcela ${conta.parcela || conta.id}` }),
-      }).catch(() => {})
+      }).catch(() => null)
+      if (!rc?.ok) avisos.push(`O crédito de ${BRL(creditoAplicado)} usado neste recebimento não foi baixado do saldo da cliente.`)
     }
     setSalvando(false)
-    setResultado({ quitado: json.quitado, valorRecebido: valorFinal, saldoRestante: json.saldo_restante || 0 })
+    setResultado({ quitado: json.quitado, valorRecebido: valorFinal, saldoRestante: json.saldo_restante || 0, avisos })
   }
 
   function imprimirComp(vias: 1 | 2) {
@@ -115,6 +127,7 @@ function ModalReceber({ conta, onClose, onSalvo, isAdmin = true }: { conta: any;
               Saldo restante: <strong>{BRL(resultado.saldoRestante)}</strong>
             </div>
           )}
+          {resultado.avisos && resultado.avisos.length > 0 && <div style={{ marginBottom: 16 }}><AvisosAlerta avisos={resultado.avisos} /></div>}
           <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12 }}>Imprimir comprovante?</p>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
             {([1, 2] as const).map(n => (
@@ -262,6 +275,9 @@ function ModalReceber({ conta, onClose, onSalvo, isAdmin = true }: { conta: any;
           </div>
         </div>
 
+        {erro && (
+          <div role="alert" style={{ marginTop: 14, padding: '10px 14px', background: 'rgba(229,88,74,0.08)', border: '1px solid rgba(229,88,74,0.3)', borderRadius: 10, color: '#C43D30', fontSize: 12, lineHeight: 1.5 }}>{erro}</div>
+        )}
         <div style={{ display: 'flex', gap: 10, marginTop: 22 }}>
           <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancelar</button>
           <button className="btn btn-success" style={{ flex: 2, justifyContent: 'center', padding: '11px' }}

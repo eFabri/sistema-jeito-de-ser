@@ -1,6 +1,7 @@
 // src/app/api/financeiro/receber/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
+import { Reversao } from '@/lib/gravacao'
 
 export async function POST(req: NextRequest) {
   const supabase = await createServerSupabase()
@@ -13,6 +14,8 @@ export async function POST(req: NextRequest) {
     .single()
 
   if (errConta || !conta) return NextResponse.json({ erro: 'Conta não encontrada' }, { status: 404 })
+
+  if (conta.pago) return NextResponse.json({ erro: 'Esta parcela já está quitada. Recarregue a página.' }, { status: 409 })
 
   const hoje = data_pgto || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
   const saldoAtual = conta.parcialmente_pago
@@ -27,8 +30,11 @@ export async function POST(req: NextRequest) {
   // O que entra no caixa = valor_recebido + juros (desconto já foi subtraído no front)
   const cashRecebido = valor_recebido + juros
 
+  // recebimento → baixa → caixa: se um falhar, os anteriores são desfeitos
+  const reversao = new Reversao(`Parcela #${cod_conta}`)
+
   // Registra recebimento
-  await supabase.from('recebimentos').insert({
+  const { data: receb, error: errReceb } = await supabase.from('recebimentos').insert({
     cod_conta,
     cod_cliente:    conta.cod_cliente,
     cod_venda:      conta.cod_venda,
@@ -37,11 +43,13 @@ export async function POST(req: NextRequest) {
     valor_recebido: cashRecebido,
     desconto,
     entrada: 'Caixa',
-  })
+  }).select('id').single()
+  if (errReceb || !receb) return reversao.falhar('Erro ao registrar o recebimento: ' + (errReceb?.message ?? 'sem resposta do banco'))
+  reversao.adicionar(`recebimento #${receb.id}`, () => supabase.from('recebimentos').delete().eq('id', receb.id))
 
   // Atualiza conta a receber
   const novoValorPago = (Number(conta.valor_pago) || 0) + valor_recebido
-  const { error: errUpdate } = await supabase.from('contas_a_receber').update({
+  const { data: baixada, error: errUpdate } = await supabase.from('contas_a_receber').update({
     pago:                   quitado,
     status:                 quitado ? 'Pago' : 'Pago Parcial',
     juros:                  (Number(conta.juros) || 0) + juros,
@@ -51,21 +59,33 @@ export async function POST(req: NextRequest) {
     valor_pago:             novoValorPago,
     parcialmente_pago:      !quitado,
     data_recebimento:       hoje,
-  }).eq('id', cod_conta)
-
-  if (errUpdate) return NextResponse.json({ erro: 'Erro ao atualizar conta: ' + errUpdate.message }, { status: 500 })
+  }).eq('id', cod_conta).not('pago', 'is', true).select('id')
+  if (errUpdate) return reversao.falhar('Erro ao dar baixa na parcela: ' + errUpdate.message)
+  if (!baixada?.length) return reversao.falhar('Esta parcela já foi quitada em outra tela. Recarregue a página', 409)
+  reversao.adicionar('baixa da parcela', () => supabase.from('contas_a_receber').update({
+    pago:                   conta.pago,
+    status:                 conta.status,
+    juros:                  conta.juros,
+    inadimplente:           conta.inadimplente,
+    saldo_devedor:          conta.saldo_devedor,
+    saldo_devedor_original: conta.saldo_devedor_original,
+    valor_pago:             conta.valor_pago,
+    parcialmente_pago:      conta.parcialmente_pago,
+    data_recebimento:       conta.data_recebimento,
+  }).eq('id', cod_conta))
 
   // Fluxo de caixa
-  await supabase.from('fluxo_caixa').insert({
+  const { error: errFluxo } = await supabase.from('fluxo_caixa').insert({
     tipo_caixa:  'Caixa',
     descricao:   `Recebimento ${quitado ? '' : 'parcial '}parcela ${conta.parcela || ''}`.trim(),
-    historico:   `Cliente: ${(conta as any).clientes?.nome || ''} | Venda #${conta.cod_venda}${desconto > 0 ? ` | Desconto: R$ ${desconto.toFixed(2)}` : ''}`,
+    historico:   `Cliente: ${(conta as any).clientes?.nome || ''} | Venda #${conta.cod_venda}${desconto > 0 ? ` | Desconto: R$ ${Number(desconto).toFixed(2)}` : ''}`,
     credito:     cashRecebido,
     debito:      0,
     data:        hoje,
     tipo:        'C',
     condicao:    forma_pgto,
   })
+  if (errFluxo) return reversao.falhar('Erro ao lançar no caixa: ' + errFluxo.message)
 
   return NextResponse.json({ ok: true, quitado, saldo_restante: novoSaldo })
 }

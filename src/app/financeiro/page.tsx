@@ -28,6 +28,7 @@ function ModalReceber({ conta, onClose, onSalvo }: any) {
   const [forma, setForma]       = useState('Dinheiro')
   const [data, setData]         = useState(dataBR())
   const [salvando, setSalvando] = useState(false)
+  const [erro, setErro]         = useState('')
   const [resultado, setResultado] = useState<any>(null)
 
   const vencida      = new Date(conta.data_vencimento + 'T12:00:00') < new Date()
@@ -44,13 +45,21 @@ function ModalReceber({ conta, onClose, onSalvo }: any) {
   }
 
   async function salvar() {
-    setSalvando(true)
-    const res  = await fetch('/api/financeiro/receber', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cod_conta: conta.id, valor_recebido: valorFinal, forma_pgto: forma, juros, desconto, data_pgto: data, tipo: tipoPgto }),
-    })
-    const json = await res.json()
+    setSalvando(true); setErro('')
+    let res: Response, json: any
+    try {
+      res = await fetch('/api/financeiro/receber', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cod_conta: conta.id, valor_recebido: valorFinal, forma_pgto: forma, juros, desconto, data_pgto: data, tipo: tipoPgto }),
+      })
+      json = await res.json()
+    } catch {
+      setSalvando(false)
+      return setErro('Sem resposta do servidor. Antes de tentar de novo, recarregue a página e confira se foi registrado.')
+    }
+    // Só mostra sucesso (e só usa crédito) se a baixa foi mesmo gravada
+    if (!res.ok) { setSalvando(false); return setErro(json.erro || 'Erro ao registrar o recebimento') }
     setSalvando(false)
     setResultado({ quitado: json.quitado, valorRecebido: valorFinal, saldoRestante: json.saldo_restante || 0 })
   }
@@ -216,6 +225,9 @@ function ModalReceber({ conta, onClose, onSalvo }: any) {
           </div>
         </div>
 
+        {erro && (
+          <div role="alert" style={{ marginTop: 14, padding: '10px 14px', background: 'rgba(229,88,74,0.08)', border: '1px solid rgba(229,88,74,0.3)', borderRadius: 10, color: '#C43D30', fontSize: 12, lineHeight: 1.5 }}>{erro}</div>
+        )}
         <div style={{ display: 'flex', gap: 10, marginTop: 22 }}>
           <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancelar</button>
           <button className="btn btn-success" style={{ flex: 2, justifyContent: 'center', padding: '11px' }} onClick={salvar} disabled={salvando || valor <= 0}>
@@ -235,16 +247,24 @@ function ModalPagar({ conta, onClose, onSalvo }: any) {
   const [forma, setForma]    = useState('Dinheiro')
   const [data, setData]      = useState(dataBR())
   const [salvando, setSalvando] = useState(false)
+  const [erro, setErro]         = useState('')
 
   async function salvar() {
-    setSalvando(true)
-    await fetch('/api/financeiro/pagar', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cod_conta: conta.id, valor_pago: valor, forma_pgto: forma, juros, desconto, data_pgto: data }),
-    })
-    setSalvando(false)
-    onSalvo()
+    setSalvando(true); setErro('')
+    try {
+      const res = await fetch('/api/financeiro/pagar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cod_conta: conta.id, valor_pago: valor, forma_pgto: forma, juros, desconto, data_pgto: data }),
+      })
+      const json = await res.json()
+      if (!res.ok) return setErro(json.erro || 'Erro ao registrar o pagamento')
+      onSalvo()
+    } catch {
+      setErro('Sem resposta do servidor. Antes de tentar de novo, recarregue a página e confira se foi registrado.')
+    } finally {
+      setSalvando(false)
+    }
   }
 
   return (
@@ -278,6 +298,9 @@ function ModalPagar({ conta, onClose, onSalvo }: any) {
           </div>
         </div>
 
+        {erro && (
+          <div role="alert" style={{ marginTop: 14, padding: '10px 14px', background: 'rgba(229,88,74,0.08)', border: '1px solid rgba(229,88,74,0.3)', borderRadius: 10, color: '#C43D30', fontSize: 12, lineHeight: 1.5 }}>{erro}</div>
+        )}
         <div style={{ display: 'flex', gap: 10, marginTop: 22 }}>
           <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" style={{ flex: 2, justifyContent: 'center', padding: '11px' }} onClick={salvar} disabled={salvando}>
@@ -457,17 +480,25 @@ function ModalRecebimentoAvulso({ onClose, onSalvo }: { onClose: () => void; onS
 function ModalNovaContaPagar({ onClose, onSalvo }: any) {
   const [form, setForm] = useState({ despesa: '', descricao: '', data_vencimento: '', valor: '', parcela: '', plano_contas: '', documento: '' })
   const [salvando, setSalvando] = useState(false)
+  const [erro, setErro]         = useState('')
   const f = (k: string) => (e: any) => setForm(p => ({ ...p, [k]: e.target.value }))
 
   async function salvar() {
-    setSalvando(true)
-    await fetch('/api/financeiro/pagar', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, valor: parseFloat(form.valor) || 0, data: hojeNoBrasil(), pago: false, status: 'Em aberto' }),
-    })
-    setSalvando(false)
-    onSalvo()
+    setSalvando(true); setErro('')
+    try {
+      const res = await fetch('/api/financeiro/pagar', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...form, valor: parseFloat(form.valor) || 0, data: hojeNoBrasil(), pago: false, status: 'Em aberto' }),
+      })
+      const json = await res.json()
+      if (!res.ok) return setErro(json.erro || 'Erro ao salvar a conta')
+      onSalvo()
+    } catch {
+      setErro('Sem resposta do servidor. Antes de tentar de novo, recarregue a página e confira se foi registrado.')
+    } finally {
+      setSalvando(false)
+    }
   }
 
   return (
@@ -482,6 +513,9 @@ function ModalNovaContaPagar({ onClose, onSalvo }: any) {
             </div>
           ))}
         </div>
+        {erro && (
+          <div role="alert" style={{ marginTop: 14, padding: '10px 14px', background: 'rgba(229,88,74,0.08)', border: '1px solid rgba(229,88,74,0.3)', borderRadius: 10, color: '#C43D30', fontSize: 12, lineHeight: 1.5 }}>{erro}</div>
+        )}
         <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
           <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" style={{ flex: 2, justifyContent: 'center', padding: '11px' }} onClick={salvar} disabled={salvando}>

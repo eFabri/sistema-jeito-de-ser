@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
+import { Reversao } from '@/lib/gravacao'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +41,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ erro: errConta?.message ?? 'Erro ao criar conta' }, { status: 500 })
   }
 
-  // 2 — recebimentos
+  const reversao = new Reversao(`Recebimento avulso, conta #${conta.id}`)
+  reversao.adicionar('conta', () => supabase.from('contas_a_receber').delete().eq('id', conta.id))
+
+  // 2 — recebimentos (roda antes da conta na reversão: a FK impede apagar a conta com recebimento)
+  reversao.adicionar('recebimento', () => supabase.from('recebimentos').delete().eq('cod_conta', conta.id))
   const { error: errRec } = await supabase
     .from('recebimentos')
     .insert({
@@ -53,13 +58,10 @@ export async function POST(req: NextRequest) {
       entrada:        observacao.trim(),
     })
 
-  if (errRec) {
-    await supabase.from('contas_a_receber').delete().eq('id', conta.id)
-    return NextResponse.json({ erro: errRec.message }, { status: 500 })
-  }
+  if (errRec) return reversao.falhar('Erro ao registrar o recebimento: ' + errRec.message)
 
   // 3 — fluxo_caixa (mantém consistência com recebimentos normais)
-  await supabase.from('fluxo_caixa').insert({
+  const { error: errFluxo } = await supabase.from('fluxo_caixa').insert({
     tipo_caixa: 'Caixa',
     descricao:  'Recebimento Avulso',
     historico:  `${nome_cliente || 'Cliente'} | ${observacao.trim()}${descontoNum > 0 ? ` | Desconto: R$ ${descontoNum.toFixed(2)}` : ''}`,
@@ -69,6 +71,7 @@ export async function POST(req: NextRequest) {
     tipo:       'C',
     condicao:   forma_pagamento,
   })
+  if (errFluxo) return reversao.falhar('Erro ao lançar no caixa: ' + errFluxo.message)
 
   return NextResponse.json({ ok: true })
 }
