@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 import { DadosRecibo, DadosTalaoCrediario } from '@/lib/impressora'
 import ModalImpressaoVenda from '@/components/ModalImpressaoVenda'
 import { Printer, ChevronRight, Pencil } from 'lucide-react'
@@ -18,6 +19,7 @@ export default function VendaDetalhePage() {
   const [cancelando, setCancelando]       = useState(false)
   const [modalImprimir, setModalImprimir] = useState(false)
   const [modalCancelar, setModalCancelar] = useState(false)
+  const [avisos, setAvisos]               = useState<string[]>([])
 
   useEffect(() => {
     fetch(`/api/vendas/${params.id}`)
@@ -32,7 +34,15 @@ export default function VendaDetalhePage() {
       const result = await res.json()
       if (!res.ok) throw new Error(result.erro || 'Erro ao cancelar')
       setModalCancelar(false)
-      router.push('/vendas')
+      if (result.avisos?.length) {
+        // Fica na tela para a usuária ler o aviso; recarrega para mostrar a venda já cancelada
+        setAvisos(result.avisos)
+        const atual = await fetch(`/api/vendas/${params.id}`, { cache: 'no-store' }).then(r => r.json())
+        if (!atual.erro) setData(atual)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      } else {
+        router.push('/vendas')
+      }
     } catch (e: any) {
       alert(e.message)
     } finally {
@@ -85,6 +95,8 @@ export default function VendaDetalhePage() {
         />
       )}
       <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 900 }}>
+
+        <AvisosAlerta avisos={avisos} />
 
         {/* HEADER */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
@@ -226,7 +238,7 @@ export default function VendaDetalhePage() {
                 Venda #{venda.codigo_legado || venda.id} — {venda.nome_cliente}
               </p>
               <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 24 }}>
-                O estoque dos itens será restaurado e as parcelas em aberto serão removidas. Parcelas pagas permanecem no histórico. Esta ação não pode ser desfeita.
+                O estoque dos itens será restaurado e as parcelas em aberto serão removidas. Parcelas pagas permanecem no histórico, e parcelas pagas em parte continuam em cobrança. Esta ação não pode ser desfeita.
               </p>
               <div style={{ display: 'flex', gap: 10 }}>
                 <button className="btn btn-ghost" style={{ flex: 1 }} onClick={() => setModalCancelar(false)} disabled={cancelando}>

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 import { Check, ArrowLeft, Trash2, Plus, Search, X } from 'lucide-react'
 
 const BRL = (v: number) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -29,6 +30,7 @@ export default function EditarVendaPage() {
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro]         = useState('')
   const [sucesso, setSucesso]   = useState(false)
+  const [avisos, setAvisos]     = useState<string[]>([])
   const [readOnly, setReadOnly] = useState(false)
   const [isAdmin, setIsAdmin]   = useState(false)
   const [vendaOrig, setVendaOrig] = useState<any>(null)
@@ -190,7 +192,13 @@ export default function EditarVendaPage() {
       const result = await res.json()
       if (!res.ok) throw new Error(result.erro || 'Erro ao salvar')
       setSucesso(true)
-      setTimeout(() => router.push(`/vendas/${id}`), 1100)
+      if (result.avisos?.length) {
+        // Não sai da tela sozinho: a usuária precisa ler o aviso
+        setAvisos(result.avisos)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      } else {
+        setTimeout(() => router.push(`/vendas/${id}`), 1100)
+      }
     } catch (e: any) {
       setErro(e.message)
     } finally {
@@ -266,6 +274,13 @@ export default function EditarVendaPage() {
         {readOnly && (
           <div style={{ padding: '12px 16px', background: 'rgba(77,158,204,0.08)', border: '1px solid rgba(77,158,204,0.25)', borderRadius: 10, color: '#4D9ECC', fontSize: 13 }}>
             Apenas administradores podem editar vendas de outros dias. Visualizando em modo leitura.
+          </div>
+        )}
+
+        {avisos.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+            <AvisosAlerta avisos={avisos} />
+            <button className="btn btn-primary" onClick={() => router.push(`/vendas/${id}`)}>Ver venda</button>
           </div>
         )}
 
