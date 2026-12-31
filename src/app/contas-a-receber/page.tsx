@@ -47,6 +47,8 @@ function ModalReceber({ conta, onClose, onSalvo, isAdmin = true }: { conta: any;
   const dias         = vencida ? Math.floor((Date.now() - new Date(conta.data_vencimento + 'T12:00:00').getTime()) / 86400000) : 0
   const valorBase    = tipo === 'total' ? saldoAtual : valor
   const valorFinal   = Math.max(0, valorBase - desconto + juros)
+  // A rota /api/financeiro/receber soma os juros: aqui vai sempre o valor SEM juros
+  const valorSemJuros = Math.round((valorFinal - juros) * 100) / 100
   const ficaRestante = tipo === 'total' ? 0 : Math.max(0, saldoAtual - valorBase)
   const quitaTotal   = tipo === 'total' || ficaRestante < 0.01
   const jurosAuto    = dias > 10 ? Math.round(saldoAtual * 0.0016 * dias * 100) / 100 : 0
@@ -68,7 +70,7 @@ function ModalReceber({ conta, onClose, onSalvo, isAdmin = true }: { conta: any;
       res = await fetch('/api/financeiro/receber', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cod_conta: conta.id, valor_recebido: valorFinal, forma_pgto: forma, juros, desconto, data_pgto: data, tipo }),
+        body: JSON.stringify({ cod_conta: conta.id, valor_recebido: valorSemJuros, forma_pgto: forma, juros, desconto, data_pgto: data, tipo }),
       })
       json = await res.json()
     } catch {

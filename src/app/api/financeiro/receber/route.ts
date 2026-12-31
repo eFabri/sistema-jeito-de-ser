@@ -27,8 +27,9 @@ export async function POST(req: NextRequest) {
   const novoSaldo = tipo === 'total' ? 0 : Math.max(0, saldoAtual - valor_recebido)
   const quitado   = tipo === 'total' || novoSaldo < 0.01
 
-  // O que entra no caixa = valor_recebido + juros (desconto já foi subtraído no front)
-  const cashRecebido = valor_recebido + juros
+  // Os juros são somados SÓ aqui: as telas mandam valor_recebido sem juros (e já com o desconto subtraído).
+  // O que entra no caixa = valor_recebido + juros
+  const cashRecebido = Math.round((valor_recebido + juros) * 100) / 100
 
   // recebimento → baixa → caixa: se um falhar, os anteriores são desfeitos
   const reversao = new Reversao(`Parcela #${cod_conta}`)
