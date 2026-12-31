@@ -1,6 +1,7 @@
 // src/app/api/vendas/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
+import { Reversao, ajustarEstoque } from '@/lib/gravacao'
 
 export async function GET(req: NextRequest) {
   const supabase = await createServerSupabase()
@@ -95,6 +96,10 @@ export async function POST(req: NextRequest) {
     abatimento_credito_troca,
   } = body
 
+  if (crediario?.length && !cod_cliente) {
+    return NextResponse.json({ erro: 'Venda no crediário precisa de um cliente cadastrado' }, { status: 400 })
+  }
+
   // 1. Criar venda
   const dataVenda = dataCustom || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
 
@@ -118,12 +123,17 @@ export async function POST(req: NextRequest) {
 
   if (errVenda) return NextResponse.json({ erro: errVenda.message }, { status: 500 })
 
+  // Até o crediário (passo 4) qualquer falha desfaz a venda inteira.
+  // contas_a_receber não cai em cascata: sai antes da venda (a reversão roda na ordem inversa).
+  const reversao = new Reversao(`Venda #${venda.id}`)
+  reversao.adicionar('venda', () => supabase.from('vendas').delete().eq('id', venda.id))
+
   // 2. Itens
   if (itens?.length) {
     const { error: errItens } = await supabase.from('vendas_itens').insert(
       itens.map((i: any) => ({ ...i, cod_venda: venda.id }))
     )
-    if (errItens) console.error('Erro itens:', errItens.message)
+    if (errItens) return reversao.falhar('Erro ao gravar os itens da venda: ' + errItens.message)
   }
 
   // 3. Pagamentos
@@ -136,11 +146,11 @@ export async function POST(req: NextRequest) {
         data: p.data ?? hoje,  // preserva data customizada (ex: entrada futura)
       }))
     )
-    if (errPgto) console.error('Erro pagamentos:', errPgto.message)
+    if (errPgto) return reversao.falhar('Erro ao gravar os pagamentos da venda: ' + errPgto.message)
   }
 
   // 4. Contas a receber (crediário)
-  if (crediario?.length && cod_cliente) {
+  if (crediario?.length) {
     const parcelas = crediario.map((c: any, idx: number) => ({
       cod_cliente,
       cod_venda: venda.id,
@@ -153,29 +163,20 @@ export async function POST(req: NextRequest) {
       pago: false,
       inadimplente: false,
     }))
+    reversao.adicionar('parcelas do crediário', () => supabase.from('contas_a_receber').delete().eq('cod_venda', venda.id))
     const { error: errCar } = await supabase.from('contas_a_receber').insert(parcelas)
-    if (errCar) console.error('Erro crediário:', errCar.message)
+    if (errCar) return reversao.falhar('Erro ao gravar as parcelas do crediário: ' + errCar.message)
   }
 
+  // Daqui em diante o dinheiro está registrado: falha vira aviso, a venda fica.
+  const avisos: string[] = []
+
   // 5. Atualizar estoque
-  for (const item of itens || []) {
-    if (item.cod_produto) {
-      try {
-        await supabase.rpc('decrementar_estoque', {
-          p_id: item.cod_produto,
-          p_qtd: item.quantidade,
-        })
-      } catch {}
-      // Fallback manual
-      const { data: prod } = await supabase
-        .from('produtos').select('estoque').eq('id', item.cod_produto).single()
-      if (prod) {
-        await supabase.from('produtos')
-          .update({ estoque: Math.max(0, (prod.estoque || 0) - item.quantidade) })
-          .eq('id', item.cod_produto)
-      }
-    }
-  }
+  await ajustarEstoque(
+    supabase,
+    (itens || []).map((i: any) => ({ cod_produto: i.cod_produto, produto: i.produto, delta: -Number(i.quantidade) })),
+    avisos, `Venda #${venda.id}`,
+  )
 
   // 6. Debitar crédito de troca (double-spend check no momento da confirmação)
   if (abatimento_credito_troca > 0 && cod_cliente) {
@@ -198,5 +199,5 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json(venda, { status: 201 })
+  return NextResponse.json({ ...venda, avisos }, { status: 201 })
 }

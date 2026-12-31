@@ -6,6 +6,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import SelectCustom from '@/components/ui/SelectCustom'
 import { useRouter, useSearchParams } from 'next/navigation'
 import AppLayout from '@/components/layout/AppLayout'
+import AvisosAlerta from '@/components/ui/AvisosAlerta'
 import { DadosRecibo, DadosTalaoCrediario } from '@/lib/impressora'
 import ModalImpressaoVenda from '@/components/ModalImpressaoVenda'
 import { hojeNoBrasil } from '@/lib/dates'
@@ -530,7 +531,8 @@ export default function NovaVendaPage() {
     setVendaFinalizada(venda)
     setEtapa('confirmado')
     setSalvando(false)
-    setModalImprimir(true)
+    // Com aviso, a impressão não abre sozinha para não encobrir o alerta (o botão Reimprimir continua na tela)
+    setModalImprimir(!venda.avisos?.length)
   }
 
   function dadosCupomAtual(): DadosRecibo {
@@ -666,6 +668,7 @@ export default function NovaVendaPage() {
               Venda #{vendaFinalizada?.codigo_legado || vendaFinalizada?.id} · {BRL(totalFinal)}
             </p>
           </div>
+          <AvisosAlerta avisos={vendaFinalizada?.avisos} />
           <div style={{ display: 'flex', gap: 10 }}>
             <button className="btn btn-ghost" onClick={() => setModalImprimir(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Printer size={13} strokeWidth={1.8} /> Reimprimir</button>
             <button className="btn btn-ghost" onClick={() => router.push(`/clientes/${cliente?.id}`)}>Ver Cliente</button>
